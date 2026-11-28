@@ -489,3 +489,12 @@ export default async function Home() {
     </div>
   )
 }
+# Clona o actualiza el repo
+git clone https://github.com/victorjef-boop/panel-de-vida.git
+# o si ya lo tienes: git pull
+
+# Copia el archivo (tienes el contenido en el chat)
+# Luego:
+git add app/page.tsx
+git commit -m "feat: dashboard visual con gastos, categorías, hormiga y consejos"
+git push
