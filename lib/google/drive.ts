@@ -55,36 +55,46 @@ function parsearImporte(val: unknown): number {
 }
 
 /**
- * CaixaBank OLE2 XLS:
- * Fila 0: vacía (MOVIMIENTOS DESDE...)
- * Fila 1: cabecera columnas
- * Filas de datos: col[0]=vacío, col[1]=cuenta, col[3]=fecha, col[5]=ingreso, col[6]=gasto, col[13]=concepto
+ * CaixaBank OLE2 XLS (verificado con extracto real):
+ * Fila 0: vacía
+ * Fila 1: "MOVIMIENTOS DESDE : dd/mm/yyyy HASTA: dd/mm/yyyy"
+ * Fila 2: vacía
+ * Fila 3: cabecera — col[1]=Número de cuenta, col[4]=F.Operación, col[6]=Ingreso, col[7]=Gasto, col[14]=Concepto complementario 1
+ * Filas 4+: datos
  */
 function parsearCaixabank(sheet: XLSX.WorkSheet): Movimiento[] {
   const rows: unknown[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
   const movimientos: Movimiento[] = []
 
   for (const row of rows) {
-    if (!Array.isArray(row) || row.length < 7) continue
+    if (!Array.isArray(row) || row.length < 8) continue
 
-    // La cuenta está en col 1 (col 0 vacía)
+    // Detectar fila de datos: col[1] debe ser un número de cuenta (contiene espacios y dígitos)
     const cuenta = String(row[1] ?? '').trim()
-    if (!cuenta || cuenta.startsWith('N') || !cuenta.includes(' ')) continue
+    if (!cuenta || !/^\d{4}\s/.test(cuenta)) continue
 
-    const fecha = parsearFechaStr(row[3])
+    // col[4] = F. Operación (dd/mm/yyyy)
+    const fecha = parsearFechaStr(row[4])
     if (!fecha) continue
 
-    const ingreso = parsearImporte(row[5])
-    const gasto = parsearImporte(row[6])
+    // col[6] = Ingreso (+), col[7] = Gasto (-)
+    const ingreso = parsearImporte(row[6])
+    const gasto = parsearImporte(row[7])
     if (!ingreso && !gasto) continue
 
-    // Concepto: col 13 tiene descripción del comercio, col 9 concepto común
-    const concepto13 = String(row[13] ?? '').replace(/\s+/g, ' ').trim()
-    const concepto9 = String(row[9] ?? '').replace(/\s+/g, ' ').trim()
-    // La col 13 de CaixaBank tiene formato "Fecha de operación: XX-XX-XXXX  NOMBRE COMERCIO"
-    // Extraemos solo el nombre del comercio
-    const concepto13clean = concepto13.replace(/Fecha de operaci[oó]n:\s*\d{2}-\d{2}-\d{4}\s*/i, '').trim()
-    const concepto = concepto13clean || concepto9 || 'Sin concepto'
+    // col[14] = Concepto complementario 1 — contiene "Fecha de operación: dd-mm-yyyy  NOMBRE COMERCIO"
+    // col[10] = Concepto común (código numérico, menos útil)
+    // col[11] = Concepto propio
+    const concepto14 = String(row[14] ?? '').replace(/\s+/g, ' ').trim()
+    const concepto11 = String(row[11] ?? '').replace(/\s+/g, ' ').trim()
+    const concepto10 = String(row[10] ?? '').replace(/\s+/g, ' ').trim()
+
+    // Limpiar el prefijo "Fecha de operación: dd-mm-yyyy" del concepto complementario
+    const concepto14clean = concepto14
+      .replace(/Fecha de operaci[oó]n:\s*\d{2}-\d{2}-\d{4}\s*/i, '')
+      .trim()
+
+    const concepto = concepto14clean || concepto11 || concepto10 || 'Sin concepto'
 
     movimientos.push({
       fecha,
@@ -99,12 +109,11 @@ function parsearCaixabank(sheet: XLSX.WorkSheet): Movimiento[] {
 
 /**
  * Openbank HTML-XLS:
- * Cabecera en fila 10: Fecha Operación, Fecha Valor, Concepto, Importe, Saldo
- * Columnas (con celdas vacías intercaladas): 1=fecha, 5=concepto, 7=importe
+ * Cabecera: Fecha Operación, Fecha Valor, Concepto, Importe, Saldo
+ * Columnas en <td>: 1=fecha, 5=concepto, 7=importe (con celdas vacías intercaladas)
  */
 function parsearOpenbank(html: string): Movimiento[] {
   const movimientos: Movimiento[] = []
-  // Extraer filas de la tabla
   const rowMatches = html.match(/<tr[^>]*>([\s\S]*?)<\/tr>/gi) ?? []
 
   for (const rowHtml of rowMatches) {
